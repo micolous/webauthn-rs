@@ -169,6 +169,16 @@
 //! If you still wish to experiment with conditional UI, then enabling the feature `conditional-ui`
 //! will expose the needed methods to create conditional-ui mediated challenges and expose the
 //! functions to extract the users uuid from the authentication request.
+//!
+//! ## Use with non-Rust code
+//!
+//! `webauthn-rs` is intended for use with Rust, rather than exposed over an FFI for use with
+//! another language (like C or JavaScript).
+//!
+//! [`webauthn-rp-proxy`][0] provides a subset of the library's core features via a JSON API (using
+//! stdio).
+//!
+//! [0]: https://github.com/kanidm/webauthn-rs/tree/master/webauthn-rp-proxy
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(warnings)]
