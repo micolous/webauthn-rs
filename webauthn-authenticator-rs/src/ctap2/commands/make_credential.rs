@@ -110,11 +110,15 @@ impl From<MakeCredentialRequest> for BTreeMap<u32, Value> {
         let mut user_map = BTreeMap::new();
         // info!("{:?}", id);
         user_map.insert(Value::Text("id".to_string()), Value::Bytes(id));
-        user_map.insert(Value::Text("name".to_string()), Value::Text(name));
-        user_map.insert(
-            Value::Text("displayName".to_string()),
-            Value::Text(display_name),
-        );
+        if !name.is_empty() {
+            user_map.insert(Value::Text("name".to_string()), Value::Text(name));
+        }
+        if !display_name.is_empty() {
+            user_map.insert(
+                Value::Text("displayName".to_string()),
+                Value::Text(display_name),
+            );
+        }
 
         let user_value = Value::Map(user_map);
         // info!("{:?}", user_value);
@@ -200,11 +204,14 @@ impl TryFrom<BTreeMap<u32, Value>> for MakeCredentialRequest {
                 .and_then(|mut v| {
                     Some(User {
                         id: value_to_vec_u8(v.remove(&Value::Text("id".to_string()))?, "id")?,
-                        name: value_to_string(v.remove(&Value::Text("name".to_string()))?, "name")?,
-                        display_name: value_to_string(
-                            v.remove(&Value::Text("displayName".to_string()))?,
-                            "displayName",
-                        )?,
+                        name: v
+                            .remove(&Value::Text("name".to_string()))
+                            .and_then(|v| value_to_string(v, "name"))
+                            .unwrap_or_default(),
+                        display_name: v
+                            .remove(&Value::Text("displayName".to_string()))
+                            .and_then(|v| value_to_string(v, "displayName"))
+                            .unwrap_or_default(),
                     })
                 })
                 .ok_or("parsing user")?,
