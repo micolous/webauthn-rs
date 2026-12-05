@@ -76,7 +76,7 @@ impl From<HandshakeV2> for BTreeMap<u32, Value> {
         if supports_l2cap_transport {
             supported_transports.push(Value::Integer(1));
         }
-        if !supported_transports.is_empty() {
+        if !supported_transports.is_empty() && supports_l2cap_transport {
             o.insert(6, Value::Array(supported_transports));
         }
 
