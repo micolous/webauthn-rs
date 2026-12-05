@@ -119,6 +119,11 @@ impl CableFrame {
         if self.message_type != CableFrameType::Ctap {
             return Err(WebauthnCError::NotSupported);
         }
+
+        if self.data.len() < 2 {
+            return Err(WebauthnCError::InvalidMessageLength);
+        }
+
         match self.data[0] {
             MakeCredentialRequest::CMD => Ok(RequestType::MakeCredential(
                 <MakeCredentialRequest as CBORResponse>::try_from(&self.data[1..])?,

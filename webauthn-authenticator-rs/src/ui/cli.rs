@@ -44,7 +44,7 @@ impl UiCallback for Cli {
 
     fn cable_qr_code(&self, request_type: CableRequestType, url: String) {
         match request_type {
-            CableRequestType::DiscoverableMakeCredential | CableRequestType::MakeCredential => {
+            CableRequestType::MakeCredential => {
                 println!("Scan the QR code with your mobile device to create a new credential with caBLE:");
             }
             CableRequestType::GetAssertion => {

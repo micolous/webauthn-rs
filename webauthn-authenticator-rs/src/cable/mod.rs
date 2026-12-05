@@ -330,13 +330,12 @@ use crate::{
     cable::{
         btle::Scanner,
         discovery::Discovery,
-        framing::{CableFrameType, RequestType, SHUTDOWN_COMMAND},
+        framing::{CableFrameType, RequestType},
         handshake::HandshakeV2,
         tunnel::Tunnel,
     },
     ctap2::{CtapAuthenticator, GetInfoResponse},
     error::{CtapError, WebauthnCError},
-    transport::Token,
     types::{CableRequestType, CableState},
     ui::UiCallback,
 };
@@ -348,23 +347,15 @@ impl CableRequestType {
         use CableRequestType::*;
         match self {
             GetAssertion => String::from("ga"),
-            DiscoverableMakeCredential => String::from("mc"),
             MakeCredential => String::from("mc"),
         }
     }
 
-    fn from_cable_string(
-        val: &str,
-        supports_non_discoverable_make_credential: bool,
-    ) -> Option<Self> {
+    fn from_cable_string(val: &str) -> Option<Self> {
         use CableRequestType::*;
         match val {
             "ga" => Some(GetAssertion),
-            "mc" => Some(if supports_non_discoverable_make_credential {
-                MakeCredential
-            } else {
-                DiscoverableMakeCredential
-            }),
+            "mc" => Some(MakeCredential),
             _ => None,
         }
     }
@@ -503,6 +494,8 @@ pub struct ShareCableAuthenticatorOptions {
     stay_open_after_one_command: bool,
     #[doc(hidden)]
     tunnel_uri: Option<Builder>,
+    #[doc(hidden)]
+    allow_any_command: bool,
 }
 
 impl ShareCableAuthenticatorOptions {
@@ -522,10 +515,19 @@ impl ShareCableAuthenticatorOptions {
     ///
     /// If set to `true`, [`share_cable_authenticator()`] will instead allow
     /// multiple `MakeCredential` or `GetAssertion` commands to be sent.
-    /// Commands are still limited to those declared in the `FIDO:/` URL's
-    /// [CableRequestType].
     pub fn stay_open_after_one_command(mut self, v: bool) -> Self {
         self.stay_open_after_one_command = v;
+        self
+    }
+
+    /// Allow any command to be sent, regardless of the `FIDO:/` URL's
+    /// [CableRequestType].
+    ///
+    /// This allows a `MakeCredential` request to send pre-flight `GetAssertion`
+    /// requests to determine which credentials are already present on the
+    /// authenticator.
+    pub fn allow_any_command(mut self, v: bool) -> Self {
+        self.allow_any_command = v;
         self
     }
 
@@ -633,17 +635,28 @@ where
             CableFrameType::Shutdown => {
                 break;
             }
-            CableFrameType::Ctap => match (handshake.request_type, msg.parse_request()?) {
-                (CableRequestType::MakeCredential, RequestType::MakeCredential(mc))
-                | (CableRequestType::DiscoverableMakeCredential, RequestType::MakeCredential(mc)) => {
+            CableFrameType::Ctap => match msg.parse_request() {
+                Ok(RequestType::MakeCredential(mc))
+                    if options.allow_any_command
+                        || matches!(handshake.request_type, CableRequestType::MakeCredential) =>
+                {
                     perform_register_with_request(backend, mc, timeout_ms)
                 }
-                (CableRequestType::GetAssertion, RequestType::GetAssertion(ga)) => {
+                Ok(RequestType::GetAssertion(ga))
+                    if options.allow_any_command
+                        || matches!(handshake.request_type, CableRequestType::GetAssertion) =>
+                {
                     perform_auth_with_request(backend, ga, timeout_ms)
                 }
-                (c, v) => {
-                    error!("Unhandled command {:02x?} for {:?}", v, c);
-                    Err(WebauthnCError::NotSupported)
+
+                Ok(r) => {
+                    error!("caBLE CTAP command not allowed: {r:?}");
+                    Err(WebauthnCError::PermissionDenied)
+                }
+
+                Err(e) => {
+                    error!("caBLE CTAP message error: {e:?}");
+                    Err(e)
                 }
             },
             CableFrameType::Update => {
@@ -680,13 +693,12 @@ where
             .await?;
 
         if !options.stay_open_after_one_command {
-            tunnel.send(SHUTDOWN_COMMAND).await?;
             break;
         }
     }
 
     // Hang up
-    tunnel.close().await?;
+    Tunnel::close(&mut tunnel).await;
     Ok(())
 }
 
@@ -697,27 +709,15 @@ mod test {
     #[test]
     fn cable_request_type() {
         assert_eq!(
-            Some(CableRequestType::DiscoverableMakeCredential),
-            CableRequestType::from_cable_string("mc", false)
-        );
-        assert_eq!(
             Some(CableRequestType::MakeCredential),
-            CableRequestType::from_cable_string("mc", true)
+            CableRequestType::from_cable_string("mc")
         );
         assert_eq!(
             Some(CableRequestType::GetAssertion),
-            CableRequestType::from_cable_string("ga", false)
+            CableRequestType::from_cable_string("ga")
         );
-        assert_eq!(
-            Some(CableRequestType::GetAssertion),
-            CableRequestType::from_cable_string("ga", true)
-        );
-        assert_eq!(None, CableRequestType::from_cable_string("nonsense", false));
+        assert_eq!(None, CableRequestType::from_cable_string("nonsense"));
 
-        assert_eq!(
-            "mc",
-            CableRequestType::DiscoverableMakeCredential.to_cable_string()
-        );
         assert_eq!("mc", CableRequestType::MakeCredential.to_cable_string());
         assert_eq!("ga", CableRequestType::GetAssertion.to_cable_string());
     }

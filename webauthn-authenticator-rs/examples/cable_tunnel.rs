@@ -127,6 +127,13 @@ pub struct CliParser {
     #[clap(short, long, default_value = "0")]
     pub tunnel_server_id: u16,
 
+    /// Keep the tunnel server connection open after recieving one command.
+    ///
+    /// Normally, a caBLE authenticator will only allow one command, and then
+    /// close the channel.
+    #[clap(long)]
+    pub stay_open_after_one_command: bool,
+
     /// `FIDO:/` URL from the initiator's QR code. Either this option or
     /// --qr-image is required.
     #[clap(short, long)]
@@ -393,7 +400,9 @@ async fn main() {
 
     let mut advertiser = Advertisers::new(&opt).await;
     let ui = Cli {};
-    let options = ShareCableAuthenticatorOptions::default().tunnel_server_id(opt.tunnel_server_id);
+    let options = ShareCableAuthenticatorOptions::default()
+        .tunnel_server_id(opt.tunnel_server_id)
+        .stay_open_after_one_command(opt.stay_open_after_one_command);
 
     #[cfg(feature = "cable-override-tunnel")]
     let options = if let Some(u) = opt.tunnel_uri {

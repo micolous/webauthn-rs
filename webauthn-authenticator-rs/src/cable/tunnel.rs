@@ -363,6 +363,13 @@ impl Tunnel {
         // TODO: protocol version
         Ok(Some(CableFrame::from_bytes(1, &resp[..len])))
     }
+
+    /// Close the caBLE WebSocket connection, ignoring errors.
+    ///
+    /// This *does not* send a shutdown message.
+    pub async fn close(&mut self) {
+        let _ = self.stream.close(None).await;
+    }
 }
 
 impl Debug for Tunnel {
@@ -398,7 +405,7 @@ impl Token for Tunnel {
                 Some(r) => r,
                 None => {
                     // end of stream
-                    self.close().await?;
+                    Token::close(self).await?;
                     return Err(WebauthnCError::Closed);
                 }
             };
@@ -410,7 +417,7 @@ impl Token for Tunnel {
                 warn!("unhandled message type: {:?}", resp);
             }
         };
-        self.close().await?;
+        Token::close(self).await?;
         ui.cable_status_update(CableState::Processing);
 
         let err = CtapError::from(data.remove(0));
@@ -429,10 +436,13 @@ impl Token for Tunnel {
         Ok(())
     }
 
+    /// Send a shutdown message, and then close the WebSocket connection.
+    ///
+    /// This ignores errors.
     async fn close(&mut self) -> Result<(), WebauthnCError> {
         // We don't care if this errors
-        self.send(SHUTDOWN_COMMAND).await.ok();
-        self.stream.close(None).await.ok();
+        let _ = self.send(SHUTDOWN_COMMAND).await;
+        Tunnel::close(self).await;
         Ok(())
     }
 }

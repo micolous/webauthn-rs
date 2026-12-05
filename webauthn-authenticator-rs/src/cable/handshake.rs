@@ -29,7 +29,8 @@ pub struct HandshakeV2 {
     timestamp: SystemTime,
     supports_linking_info: bool,
     pub(super) request_type: CableRequestType,
-    supports_non_discoverable_make_credential: bool,
+    supports_websockets_transport: bool,
+    supports_l2cap_transport: bool,
 }
 
 impl From<HandshakeV2> for BTreeMap<u32, Value> {
@@ -41,7 +42,8 @@ impl From<HandshakeV2> for BTreeMap<u32, Value> {
             timestamp,
             supports_linking_info,
             request_type,
-            supports_non_discoverable_make_credential,
+            supports_websockets_transport,
+            supports_l2cap_transport,
         } = value;
 
         let mut o = BTreeMap::from([
@@ -67,10 +69,15 @@ impl From<HandshakeV2> for BTreeMap<u32, Value> {
             (5, Value::Text(request_type.to_cable_string())),
         ]);
 
-        if supports_non_discoverable_make_credential
-            && request_type == CableRequestType::MakeCredential
-        {
-            o.insert(6, Value::Bool(true));
+        let mut supported_transports = vec![];
+        if supports_websockets_transport {
+            supported_transports.push(Value::Integer(0));
+        }
+        if supports_l2cap_transport {
+            supported_transports.push(Value::Integer(1));
+        }
+        if !supported_transports.is_empty() {
+            o.insert(6, Value::Array(supported_transports));
         }
 
         o
@@ -111,20 +118,31 @@ impl TryFrom<BTreeMap<u32, Value>> for HandshakeV2 {
             .and_then(|v| value_to_bool(&v, "0x04"))
             .unwrap_or_default();
 
-        let supports_non_discoverable_make_credential = raw
-            .remove(&6)
-            .and_then(|v| value_to_bool(&v, "0x06"))
-            .unwrap_or_default();
+        let mut has_supported_transports = false;
+        let mut supports_websockets_transport = false;
+        let mut supports_l2cap_transport = false;
+        if let Some(Value::Array(supported_transports)) = raw.remove(&6) {
+            for v in supported_transports {
+                if let Value::Integer(v) = v {
+                    has_supported_transports = true;
+
+                    match v {
+                        0 => supports_websockets_transport = true,
+                        1 => supports_l2cap_transport = true,
+                        _ => (),
+                    }
+                }
+            }
+        }
+
+        if !has_supported_transports {
+            supports_websockets_transport = true;
+        }
 
         let request_type = raw
             .remove(&5)
             .and_then(|v| value_to_string(v, "0x05"))
-            .and_then(|v| {
-                CableRequestType::from_cable_string(
-                    v.as_str(),
-                    supports_non_discoverable_make_credential,
-                )
-            })
+            .and_then(|v| CableRequestType::from_cable_string(v.as_str()))
             .unwrap_or_default();
 
         Ok(Self {
@@ -134,7 +152,8 @@ impl TryFrom<BTreeMap<u32, Value>> for HandshakeV2 {
             timestamp,
             supports_linking_info,
             request_type,
-            supports_non_discoverable_make_credential,
+            supports_websockets_transport,
+            supports_l2cap_transport,
         })
     }
 }
@@ -152,7 +171,8 @@ impl HandshakeV2 {
             timestamp: SystemTime::now(),
             supports_linking_info: false,
             request_type,
-            supports_non_discoverable_make_credential: false,
+            supports_websockets_transport: true,
+            supports_l2cap_transport: false,
         })
     }
 

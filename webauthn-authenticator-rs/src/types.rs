@@ -10,11 +10,8 @@ pub enum CableRequestType {
     #[default]
     GetAssertion,
 
-    /// Creating a new, non-discoverable credential.
+    /// Creating a new credential.
     MakeCredential,
-
-    /// Creating a new, discoverable credential.
-    DiscoverableMakeCredential,
 }
 
 /// States that a caBLE connection can be in for
