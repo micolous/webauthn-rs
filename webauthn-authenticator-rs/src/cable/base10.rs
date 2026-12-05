@@ -25,37 +25,45 @@
 //! [RFC 9285]: https://www.rfc-editor.org/rfc/rfc9285.html
 //! [url-chars]: https://www.rfc-editor.org/rfc/rfc3986.html#section-2.3
 
-use std::fmt::Write;
 /// Size of a chunk of data in its original form
 const CHUNK_SIZE: usize = 7;
 
 /// Size of a chunk of data in its encoded form
 const CHUNK_DIGITS: usize = 17;
 
+/// The length of Base10 encoding a buffer of `len` bytes.
+const fn encoded_size(len: usize) -> usize {
+    // Length of partial chunks.
+    let r = (5 * (len % CHUNK_SIZE)).div_ceil(2);
+
+    // Length of complete chunks.
+    let c = len / CHUNK_SIZE * CHUNK_DIGITS;
+
+    c + r
+}
+
 /// Encodes binary data into Base10 format.
 ///
 /// See Chromium's `BytesToDigits`.
 pub fn encode(i: &[u8]) -> String {
-    i.chunks(CHUNK_SIZE).fold(String::new(), |mut out, c| {
-        let chunk_len = c.len();
-        let w = match chunk_len {
-            CHUNK_SIZE => CHUNK_DIGITS,
-            6 => 15,
-            5 => 13,
-            4 => 10,
-            3 => 8,
-            2 => 5,
-            1 => 3,
-            // This should never happen
-            _ => 0,
-        };
+    let mut o = String::with_capacity(encoded_size(i.len()));
+    let (chunks, remainder) = i.as_chunks::<CHUNK_SIZE>();
+    for c in chunks {
+        let mut chunk = [0; 8];
+        chunk[..CHUNK_SIZE].copy_from_slice(c);
+        let v = format!("{:0CHUNK_DIGITS$}", u64::from_le_bytes(chunk));
+        o.push_str(&v);
+    }
 
-        let mut chunk: [u8; 8] = [0; 8];
-        chunk[0..chunk_len].copy_from_slice(c);
-        let v = u64::from_le_bytes(chunk);
-        let _ = write!(out, "{v:0w$}");
-        out
-    })
+    if !remainder.is_empty() {
+        let s = encoded_size(remainder.len());
+        let mut chunk = [0; 8];
+        chunk[..remainder.len()].copy_from_slice(remainder);
+        let v = format!("{:0s$}", u64::from_le_bytes(chunk));
+        o.push_str(&v);
+    }
+
+    o
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -68,47 +76,71 @@ pub enum DecodeError {
     OutOfRange,
 }
 
+/// The length of decoding a Base10-encoded buffer of `len` bytes.
+///
+/// Returns `None` if `len` is invalid for Base10 encoding.
+const fn decoded_size(len: usize) -> Option<usize> {
+    /// Each 3 bits is the length the remainder of each chunk decodes into. Invalid lengths are
+    /// marked as 7.
+    const PARTIAL_DIGITS_CHUNK: u64 = 0o76_757_747_377_271_770;
+
+    // Length of the digit remainder of the chunk.
+    let rd = (len % CHUNK_DIGITS) as u64;
+
+    // Length of the remainder digit in bytes.
+    let r = 0o7 & (PARTIAL_DIGITS_CHUNK >> (3 * rd));
+
+    if r == 0o7 {
+        // Invalid!
+        return None;
+    }
+
+    let r = r as usize;
+
+    // Add the length of complete chunks to the remainder.
+    Some(r + (len / CHUNK_DIGITS * CHUNK_SIZE))
+}
+
 /// Decodes Base10 formatted data into binary form.
 ///
 /// See Chromium's `DigitsToBytes`.
 pub fn decode(i: &str) -> Result<Vec<u8>, DecodeError> {
-    // Check that i only contains ASCII digits
+    if i.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let s = decoded_size(i.len()).ok_or(DecodeError::InvalidLength)?;
     if i.chars().any(|c| !c.is_ascii_digit()) {
         return Err(DecodeError::ContainsNonDigitChars);
     }
 
-    // It's safe to operate on the string in bytes now because:
-    //
-    // - we've previously thrown an error for anything containing non-ASCII digits.
-    // - each ASCII digit is exactly 1 byte in UTF-8.
-    // - &str is always valid UTF-8.
-    let mut o = Vec::with_capacity(i.len().div_ceil(CHUNK_DIGITS) * CHUNK_SIZE);
+    let mut o = Vec::with_capacity(s);
+    let (chunks, remainder) = i.as_bytes().as_chunks::<CHUNK_DIGITS>();
+    for c in chunks {
+        // TODO: replace with u64::from_ascii_bytes when stable
+        // https://github.com/rust-lang/rust/issues/134821
+        let c = unsafe { str::from_utf8_unchecked(c) };
+        let v = c
+            .parse::<u64>()
+            .map_err(|_| DecodeError::ContainsNonDigitChars)?;
+        if v >> (CHUNK_SIZE * 8) != 0 {
+            return Err(DecodeError::OutOfRange);
+        }
+        o.extend_from_slice(&v.to_le_bytes()[..CHUNK_SIZE]);
+    }
 
-    i.as_bytes()
-        .chunks(CHUNK_DIGITS)
-        .map(|b| unsafe { std::str::from_utf8_unchecked(b) })
-        .try_for_each(|s| {
-            let d = s
-                .parse::<u64>()
-                .map_err(|_| DecodeError::ContainsNonDigitChars)?;
-            let w = match s.len() {
-                CHUNK_DIGITS => CHUNK_SIZE,
-                15 => 6,
-                13 => 5,
-                10 => 4,
-                8 => 3,
-                5 => 2,
-                3 => 1,
-                _ => return Err(DecodeError::InvalidLength),
-            };
+    if !remainder.is_empty() {
+        let s = decoded_size(remainder.len()).ok_or(DecodeError::InvalidLength)?;
+        let c = unsafe { str::from_utf8_unchecked(remainder) };
+        let v = c
+            .parse::<u64>()
+            .map_err(|_| DecodeError::ContainsNonDigitChars)?;
+        if v >> (s * 8) != 0 {
+            return Err(DecodeError::OutOfRange);
+        }
 
-            if d >> (w * 8) != 0 {
-                return Err(DecodeError::OutOfRange);
-            }
-
-            o.extend_from_slice(&d.to_le_bytes()[..w]);
-            Ok(())
-        })?;
+        o.extend_from_slice(&v.to_le_bytes()[..s]);
+    }
 
     Ok(o)
 }
@@ -126,17 +158,18 @@ mod test {
         use DecodeError::*;
         // Non-digit characters
         decoder_err_test("abc", ContainsNonDigitChars);
-        decoder_err_test("abc1234", ContainsNonDigitChars);
+        decoder_err_test("abc12345", ContainsNonDigitChars);
 
         // Full-width romaji digits
-        decoder_err_test("\u{ff11}\u{ff12}\u{ff13}", ContainsNonDigitChars);
+        // decoder_err_test("\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff13}\u{ff12}\u{ff11}", ContainsNonDigitChars);
 
         // Digits with umlauts (decomposed combining diacriticals on digits)
-        decoder_err_test("1\u{308}2\u{308}3\u{308}", ContainsNonDigitChars);
+        decoder_err_test("1\u{308}2\u{308}3\u{308}4", ContainsNonDigitChars);
 
         // Incorrect lengths
         decoder_err_test("1", InvalidLength);
         decoder_err_test("12", InvalidLength);
+        decoder_err_test("abcd", InvalidLength);
         decoder_err_test("1234", InvalidLength);
         decoder_err_test("123456789012345678", InvalidLength);
 

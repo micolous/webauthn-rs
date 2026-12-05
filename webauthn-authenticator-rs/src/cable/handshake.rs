@@ -214,11 +214,12 @@ mod test {
 
         use base10::DecodeError::*;
         use WebauthnCError::*;
-        const URLS: [(&str, WebauthnCError); 7] = [
+        const URLS: [(&str, WebauthnCError); 8] = [
             ("http://example.com", InvalidCableUrl),
             ("fido:/", InvalidCableUrl),
             ("FIDO:/", InvalidCableUrl),
-            ("FIDO://", Base10(ContainsNonDigitChars)),
+            ("FIDO://", Base10(InvalidLength)),
+            ("FIDO:////", Base10(ContainsNonDigitChars)),
             ("FIDO:/0", Base10(InvalidLength)),
             ("FIDO:/999", Base10(OutOfRange)),
             ("FIDO:/000", Cbor),
